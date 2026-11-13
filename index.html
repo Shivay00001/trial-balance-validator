@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trial Balance Validator — VisionQuantech</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:900px;margin:0 auto;padding:24px 16px;color:#111;line-height:1.5}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin-top:28px}
+p.sub{color:#555;margin:0 0 20px}
+label{display:block;font-weight:600;margin:14px 0 4px}
+input[type=text],input[type=number],input[type=date],textarea,select{width:100%;padding:9px 10px;border:1px solid #bbb;border-radius:6px;font:inherit;box-sizing:border-box}
+textarea{min-height:90px}small{color:#666;font-weight:400}
+button{padding:10px 18px;border:0;border-radius:6px;background:#111;color:#fff;font:inherit;cursor:pointer;margin:12px 8px 0 0}
+button.secondary{background:#eee;color:#111}
+#status{color:#555;margin-top:10px}
+.card{border:1px solid #ddd;border-radius:8px;padding:14px 16px;margin:14px 0}
+.err{color:#b00020;white-space:pre-wrap}.note{color:#555;font-size:14px}
+.good{color:#0a6b2e}.bad{color:#b00020}.warn{color:#8a5a00}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid #ddd;padding:6px 8px;text-align:left}th{background:#f4f4f4}td.num,th.num{text-align:right}
+.saved{border-top:1px solid #ddd;margin-top:24px;padding-top:8px}
+</style>
+</head>
+<body>
+<h1>Trial Balance Validator</h1>
+<p class="sub">Enter ledger balances (account, debit, credit) — the app checks debit total = credit total, flags the difference, detects common errors (one-sided entry, transposed digits when the difference is divisible by 9, suspense balances), and lists accounts by type. CSV import supported. All figures come from your inputs.</p>
+
+<form id="f" onsubmit="calc();return false;">
+<label>Ledger lines — one per line: <small>account, debit, credit, type (asset/liability/income/expense/equity — optional)</small>
+<textarea data-f="entries_text" placeholder="Cash,50000,0,asset&#10;Capital,0,40000,equity&#10;Sales,0,30000,income&#10;Purchases,20000,0,expense"></textarea></label>
+<label>…or paste CSV (same columns, header row optional) <textarea data-f="csv_text" placeholder="account,debit,credit,type"></textarea></label>
+<button type="submit">Validate trial balance</button>
+<button type="button" class="secondary" onclick="loadSample()">Load balanced sample</button>
+<button type="button" class="secondary" onclick="loadSampleBad()">Load out-of-balance sample</button>
+<button type="button" class="secondary" id="savebtn" style="display:none" onclick="save()">Save result</button>
+<button type="button" class="secondary" id="expbtn" style="display:none" onclick="expCSV()">Export CSV</button>
+</form>
+<p id="status"></p>
+<div id="out"></div>
+<script>
+function parseLines(text){
+  var out=[];
+  text.split(/\n/).forEach(function(line){
+    line=line.trim(); if(!line) return;
+    var p=line.split(',').map(function(s){return s.trim();});
+    if(p[0].toLowerCase()==='account')return;
+    out.push({account:p[0]||'',debit:num(p[1]),credit:num(p[2]),type:(p[3]||'unclassified').toLowerCase()});
+  });
+  return out;
+}
+function loadSample(){
+  document.querySelector('[data-f=entries_text]').value='Cash,50000,0,asset\nCapital,0,40000,equity\nSales,0,30000,income\nPurchases,20000,0,expense';
+  document.querySelector('[data-f=csv_text]').value=''; calc();
+}
+function loadSampleBad(){
+  document.querySelector('[data-f=entries_text]').value='Cash,54000,0,asset\nCapital,0,40000,equity\nSales,0,30000,income\nPurchases,20000,0,expense\nSuspense account,9000,0,asset';
+  document.querySelector('[data-f=csv_text]').value=''; calc();
+}
+function validate(entries){
+  var dr=0,cr=0;entries.forEach(function(e){dr+=e.debit;cr+=e.credit;});
+  dr=Math.round(dr*100)/100;cr=Math.round(cr*100)/100;
+  var diff=Math.round((dr-cr)*100)/100;
+  var byType={};entries.forEach(function(e){var t=e.type||'unclassified';byType[t]=byType[t]||{count:0,debit:0,credit:0};byType[t].count++;byType[t].debit=Math.round((byType[t].debit+e.debit)*100)/100;byType[t].credit=Math.round((byType[t].credit+e.credit)*100)/100;});
+  var errors=[];
+  entries.forEach(function(e){
+    if(e.debit===0&&e.credit===0)errors.push({account:e.account,kind:'blank line',detail:'Both debit and credit are zero — a blank or missed line.'});
+    else if(e.debit>0&&e.credit>0)errors.push({account:e.account,kind:'both sides',detail:'Both debit and credit are non-zero on one line — a trial-balance line should normally carry one side only.'});
+  });
+  var susp=entries.filter(function(e){return e.account.toLowerCase().indexOf('suspense')>=0;});
+  if(susp.length){var sd=0,sc=0;susp.forEach(function(e){sd+=e.debit;sc+=e.credit;});errors.push({account:'Suspense account(s)',kind:'suspense balance',detail:susp.length+' suspense line(s) totalling Dr Rs '+sd.toFixed(2)+' / Cr Rs '+sc.toFixed(2)+' — clear before finalising.'});}
+  var hint=null;
+  if(diff!==0){
+    var a=Math.abs(diff);
+    if(a%9===0)hint='Difference Rs '+a.toFixed(2)+' is divisible by 9 — a classic transposed-digit error (e.g. 540 entered as 450). Check recently keyed figures.';
+    else if([1,10,100,1000,10000,100000].indexOf(a)>=0)hint='Difference is a round Rs '+a.toFixed(2)+' — check for a missed or duplicated one-sided entry.';
+    else hint='Difference Rs '+a.toFixed(2)+' — look for a one-sided (unbalanced) journal entry or a line posted to the wrong side.';
+  }
+  return {title:'Trial Balance — '+entries.length+' accounts',entries:entries,total_debit:dr,total_credit:cr,difference:diff,balanced:diff===0,by_type:byType,errors:errors,error_count:errors.length,suspense_count:susp.length,hint:hint};
+}
+function calc(){
+  var text=document.querySelector('[data-f=csv_text]').value.trim();
+  var entries=text?parseLines(text):parseLines(document.querySelector('[data-f=entries_text]').value);
+  var out=document.getElementById('out');
+  if(!entries.length){out.innerHTML='<p class="err">Enter at least one ledger line.</p>';return;}
+  var bad=entries.find(function(e){return !e.account;});
+  if(bad){out.innerHTML='<p class="err">Every line needs an account name.</p>';return;}
+  var r=validate(entries);
+  window._last=r;
+  var verdict=r.balanced?'<span class="good"><b>BALANCED</b> — debits equal credits.</span>':'<span class="bad"><b>OUT OF BALANCE</b> — difference '+inr(Math.abs(r.difference))+(r.difference>0?' (debits exceed credits)':' (credits exceed debits)')+'.</span>';
+  var h='<div class="card"><h2>'+esc(r.title)+'</h2><p>'+verdict+'</p>';
+  h+='<table><tr><th>Total debits</th><th>Total credits</th><th>Difference</th></tr><tr><td class="num">'+inr(r.total_debit)+'</td><td class="num">'+inr(r.total_credit)+'</td><td class="num">'+inr(r.difference)+'</td></tr></table>';
+  if(r.hint)h+='<p class="warn"><b>Hint:</b> '+esc(r.hint)+'</p>';
+  h+='<h3>Accounts by type</h3><table><tr><th>Type</th><th class="num">Lines</th><th class="num">Debit</th><th class="num">Credit</th></tr>'+Object.keys(r.by_type).map(function(t){var b=r.by_type[t];return '<tr><td>'+esc(t)+'</td><td class="num">'+b.count+'</td><td class="num">'+inr(b.debit)+'</td><td class="num">'+inr(b.credit)+'</td></tr>';}).join('')+'</table>';
+  h+='<h3>Ledger</h3><table><tr><th>Account</th><th>Type</th><th class="num">Debit</th><th class="num">Credit</th></tr>'+r.entries.map(function(e){return '<tr><td>'+esc(e.account)+'</td><td>'+esc(e.type)+'</td><td class="num">'+inr(e.debit)+'</td><td class="num">'+inr(e.credit)+'</td></tr>';}).join('')+'</table>';
+  h+='<h3>Errors / warnings ('+r.error_count+')</h3>'+(r.errors.length?'<ul>'+r.errors.map(function(e){return '<li><b>'+esc(e.kind)+'</b> — '+esc(e.account)+': '+esc(e.detail)+'</li>';}).join('')+'</ul>':'<p class="good">None detected.</p>');
+  h+='<p class="note">Transposition check: a difference divisible by 9 hints at transposed digits. Figures come only from your entries.</p></div>';
+  out.innerHTML=h;
+  document.getElementById('savebtn').style.display='';document.getElementById('expbtn').style.display='';
+}
+function expCSV(){if(!window._last)return;var r=window._last;var lines=['Account,Type,Debit,Credit'].concat(r.entries.map(function(e){return '"'+e.account.replace(/"/g,'""')+'",'+e.type+','+e.debit.toFixed(2)+','+e.credit.toFixed(2);})).concat(['','Total debit,'+r.total_debit.toFixed(2),'Total credit,'+r.total_credit.toFixed(2),'Difference,'+r.difference.toFixed(2)]);download('trial-balance.csv',lines.join('\n'),'text/csv');}
+</script>
+
+<p id="status"></p>
+<div id="out"></div>
+<div class="saved"><h2>Saved results</h2><ul id="saved"></ul><p class="note">Saved results are stored in this browser (localStorage) and, when the local server is running, also on the server via Save.</p></div>
+<script>
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function inr(n){if(n==null||isNaN(n))return '—';return 'Rs '+Math.round(n).toLocaleString('en-IN');}
+function fmtDate(d){if(!d)return '—';var p=String(d).split('-');if(p.length!==3)return esc(d);var M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];var mi=parseInt(p[1],10)-1;if(mi<0||mi>11)return esc(d);return esc(p[2])+'-'+M[mi]+'-'+esc(p[0]);}
+function num(v){var n=parseFloat(v);return isNaN(n)?0:n;}
+function download(name,text,mime){var b=new Blob([text],{type:mime||'text/plain'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(a.href);},1000);}
+function collect(){var body={};document.querySelectorAll('[data-f]').forEach(function(el){if(el.type==='checkbox'){body[el.dataset.f]=el.checked;}else if(el.type==='number'){body[el.dataset.f]=el.value===''?'':Number(el.value);}else{body[el.dataset.f]=el.value;}});return body;}
+async function save(){if(!window._last)return;try{var r=await fetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:window._last})});var j=await r.json();if(r.ok){document.getElementById('status').textContent='Saved on server — id '+j.id;listServer();return;}}catch(e){}var k='vq_trial-balance-validator';var arr=[];try{arr=JSON.parse(localStorage.getItem(k)||'[]');}catch(e){}arr.push({id:Date.now().toString(36),title:window._last.title,result:window._last});localStorage.setItem(k,JSON.stringify(arr.slice(-100)));document.getElementById('status').textContent='Saved in this browser (localStorage).';listLocal();}
+async function listServer(){try{var r=await fetch('/api/items');var j=await r.json();if(j.items&&j.items.length){document.getElementById('saved').innerHTML=j.items.map(function(e){return '<li>'+esc(e.title)+' <a href="/api/export/'+e.id+'?fmt=md">md</a> <a href="/api/export/'+e.id+'?fmt=json">json</a> <button onclick="delid(\''+e.id+'\')">Delete</button></li>';}).join('');return;}}catch(e){}listLocal();}
+function listLocal(){var k='vq_trial-balance-validator';var arr=[];try{arr=JSON.parse(localStorage.getItem(k)||'[]');}catch(e){}document.getElementById('saved').innerHTML=arr.length?arr.slice().reverse().map(function(e){return '<li>'+esc(e.title)+' (browser-saved) <button onclick="delLocal(\''+e.id+'\')">Delete</button></li>';}).join(''):'<li>No saved results yet.</li>';}
+async function delid(id){await fetch('/api/delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})});listServer();}
+function delLocal(id){var k='vq_trial-balance-validator';var arr=[];try{arr=JSON.parse(localStorage.getItem(k)||'[]');}catch(e){}localStorage.setItem(k,JSON.stringify(arr.filter(function(e){return e.id!==id; })));listLocal();}
+listServer();
+</script>
+</body>
+</html>
