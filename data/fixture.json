@@ -1,0 +1,28 @@
+{
+ "entries": [
+  {
+   "account": "Cash",
+   "type": "asset",
+   "debit": 50000,
+   "credit": 0
+  },
+  {
+   "account": "Capital",
+   "type": "equity",
+   "debit": 0,
+   "credit": 40000
+  },
+  {
+   "account": "Sales",
+   "type": "income",
+   "debit": 0,
+   "credit": 30000
+  },
+  {
+   "account": "Purchases",
+   "type": "expense",
+   "debit": 20000,
+   "credit": 0
+  }
+ ]
+}
