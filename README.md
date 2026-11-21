@@ -1,5 +1,7 @@
 # Trial Balance Validator
 
+Built by [VisionQuantech](https://visionquantech.com) — AI agents, apps & tools for small businesses.
+
 Enter ledger balances (account, debit, credit) — checks debit total = credit total, flags the difference, detects common errors (one-sided entry, transposed digits when the difference is divisible by 9, suspense balances), and lists accounts by type (assets / liabilities / income / expense). CSV import supported.
 
 ## Run
